@@ -1,78 +1,21 @@
 """
-Dashboard interactivo de Participacion SIP - Plaza Vea La Molina.
+Dashboard interactivo - lee datos directamente de Google Sheets.
+No descarga nada: cada vez que se abre, el navegador hace fetch al Sheet.
 """
-import random
 import json
-from datetime import date, timedelta
-import pandas as pd
+from datetime import date
 
 # ============================================================
-# 1) GENERAR DATASET
+# CONFIG
 # ============================================================
-random.seed(2026)
-
-NOMBRES = ["Maria","Jose","Juan","Ana","Carlos","Rosa","Luis","Carmen","Pedro","Lucia",
-           "Miguel","Patricia","Jorge","Sofia","Ricardo","Isabel","Andres","Gabriela",
-           "Fernando","Diana","Diego","Adriana","Roberto","Paola","Manuel","Claudia",
-           "Daniel","Sandra","Eduardo","Monica","Alejandro","Veronica","Javier","Liliana",
-           "Francisco","Cecilia","Antonio","Andrea","Cesar","Rocio","Hugo","Elena",
-           "Raul","Silvia","Mario","Beatriz","Oscar","Natalia","Victor","Lorena"]
-APELLIDOS = ["Garcia","Rodriguez","Lopez","Martinez","Hernandez","Gonzalez","Perez",
-             "Sanchez","Ramirez","Torres","Flores","Rivera","Mendoza","Vargas","Castro",
-             "Morales","Rojas","Delgado","Chavez","Paredes","Salazar","Quispe","Huaman",
-             "Cordova","Cabrera","Soto","Aguilar","Carrasco","Espinoza","Fuentes","Guerrero",
-             "Leon","Miranda","Ortega","Pacheco","Ramos","Silva","Toledo","Vega","Yanez",
-             "Calderon","Campos","Diaz","Fernandez","Acosta","Bravo","Cardenas","Cruz",
-             "Gutierrez","Herrera"]
-
-usados = set()
-cajeros = []
-ops = list(range(1, 21)) + list(range(700, 1001))
-random.shuffle(ops)
-while len(cajeros) < 50:
-    nombre = f"{random.choice(NOMBRES)} {random.choice(APELLIDOS)} {random.choice(APELLIDOS)}"
-    if nombre in usados: continue
-    usados.add(nombre)
-    cajeros.append({"cajero": nombre, "operador": str(ops[len(cajeros) % len(ops)])})
-
-filas = []
-inicio = date(2026, 6, 1)
-fin = date(2026, 7, 10)
-d = inicio
-while d <= fin:
-    n = random.randint(25, 30)
-    muestra = random.sample(cajeros, n)
-    for c in muestra:
-        if random.random() < 0.08:
-            deb = round(random.uniform(5.00, 10.00), 2)
-        else:
-            deb = round(random.uniform(0.00, 5.00), 2)
-        tot = round(random.uniform(deb + 0.01, 25.00), 2)
-        filas.append({
-            "fecha": d.isoformat(),
-            "operador": c["operador"],
-            "cajero": c["cajero"],
-            "debito": deb,
-            "total": tot,
-        })
-    d += timedelta(days=1)
-
-df = pd.DataFrame(filas)
-df["fecha"] = pd.to_datetime(df["fecha"])
-df["dia_semana"] = df["fecha"].dt.day_name()
-print(f"Registros: {len(df)} | {df['fecha'].min().date()} a {df['fecha'].max().date()}")
-
-df_export = df.copy()
-df_export["fecha"] = df_export["fecha"].dt.strftime("%Y-%m-%d")
-datos_json = df_export.to_json(orient="records")
-cajeros_unicos = sorted(df["cajero"].unique().tolist())
-operadores_unicos = sorted(df["operador"].unique().tolist(), key=lambda x: int(x))
-fecha_min = df["fecha"].min().strftime("%Y-%m-%d")
-fecha_max = df["fecha"].max().strftime("%Y-%m-%d")
-df.drop(columns=["dia_semana"]).to_csv("datos_sip.csv", index=False)
+SHEET_ID = "10kw3HAiAPGknqowtSOFF1T1deBXiBLkRuIJcftKrFWU"
+SHEET_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv"
+# Columna de fecha: 'Fecha' para pruebas, 'Marca temporal' para producto final
+USE_TIMESTAMP = False
+SHEET_GID = "0"
 
 # ============================================================
-# 2) HTML
+# HTML
 # ============================================================
 html = """<!DOCTYPE html>
 <html lang="es">
@@ -87,11 +30,22 @@ body { font-family: 'Segoe UI', Roboto, Arial, sans-serif; background: #F4F6FA; 
 .header h1 { font-size: 20px; font-weight: 700; }
 .header .sub { font-size: 11px; color: #64748B; margin-top: 3px; }
 .badge { background: #ECFDF5; color: #10B981; padding: 5px 12px; border-radius: 20px; font-size: 11px; font-weight: 700; border: 1px solid #10B981; }
-.export { background: #2563EB; color: #fff; padding: 8px 16px; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 12px; }
-.export:hover { background: #1D4ED8; }
+.badge.warn { background: #FEF3C7; color: #B45309; border-color: #F59E0B; }
+.badge.err { background: #FEE2E2; color: #B91C1C; border-color: #EF4444; }
+.btn { background: #2563EB; color: #fff; padding: 8px 16px; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 12px; }
+.btn:hover { background: #1D4ED8; }
+.btn.refresh { background: #10B981; }
+.btn.refresh:hover { background: #059669; }
+
+.loading-overlay { position: fixed; inset: 0; background: rgba(255,255,255,.85); display: none; align-items: center; justify-content: center; z-index: 9999; flex-direction: column; gap: 14px; }
+.loading-overlay.show { display: flex; }
+.spinner { width: 50px; height: 50px; border: 5px solid #E2E8F0; border-top-color: #2563EB; border-radius: 50%; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.loading-text { font-size: 14px; color: #1E293B; font-weight: 600; }
+.loading-sub { font-size: 11px; color: #64748B; }
 
 .control-bar { background: #fff; border-radius: 12px; padding: 14px 18px; box-shadow: 0 1px 3px rgba(0,0,0,.06); margin-bottom: 12px; }
-.control-row { display: grid; grid-template-columns: 1.3fr 1.1fr 0.8fr 0.8fr 0.8fr 0.7fr 0.6fr; gap: 10px; align-items: end; }
+.control-row { display: grid; grid-template-columns: 1.3fr 1.1fr 0.8fr 0.8fr 0.8fr 0.8fr 0.7fr; gap: 10px; align-items: end; }
 .ctl label { font-size: 10px; color: #64748B; display: block; margin-bottom: 3px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; }
 .ctl input, .ctl select { width: 100%; padding: 7px 9px; border: 1px solid #E2E8F0; border-radius: 6px; font-size: 12px; background: #F8FAFC; }
 .ctl input:focus, .ctl select:focus { outline: 2px solid #2563EB; background: #fff; }
@@ -115,11 +69,8 @@ body { font-family: 'Segoe UI', Roboto, Arial, sans-serif; background: #F4F6FA; 
 .kpi.c1 { border-color: #10B981; } .kpi.c1 .icon { color: #10B981; }
 .kpi.c2 { border-color: #2563EB; } .kpi.c2 .icon { color: #2563EB; }
 .kpi.c3 { border-color: #8B5CF6; } .kpi.c3 .icon { color: #8B5CF6; }
-.kpi.c4 { border-color: #10B981; } .kpi.c4 .icon { color: #10B981; }
-.kpi.c5 { border-color: #2563EB; } .kpi.c5 .icon { color: #2563EB; }
-.kpi.c4 { border-color: #F59E0B; } .kpi.c5 { border-color: #F59E0B; }
-.kpi.c4 { border-color: #10B981; } .kpi.c4 .icon { color: #10B981; }
-.kpi.c5 { border-color: #F59E0B; } .kpi.c5 .icon { color: #F59E0B; }
+.kpi.c4 { border-color: #F59E0B; } .kpi.c4 .icon { color: #F59E0B; }
+.kpi.c5 { border-color: #0EA5E9; } .kpi.c5 .icon { color: #0EA5E9; }
 
 .row { display: grid; gap: 12px; margin-bottom: 12px; }
 .card { background: #fff; border-radius: 12px; padding: 14px 18px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
@@ -147,15 +98,23 @@ body { font-family: 'Segoe UI', Roboto, Arial, sans-serif; background: #F4F6FA; 
 </head>
 <body>
 
+<div class="loading-overlay" id="loadingOverlay">
+  <div class="spinner"></div>
+  <div class="loading-text">Cargando datos del Google Sheet...</div>
+  <div class="loading-sub" id="loadingSub">__SHEET_URL__</div>
+</div>
+
 <div class="header">
   <div>
     <h1>Dashboard de Participacion SIP</h1>
     <div class="sub">Plaza Vea La Molina  &middot;  Tarjeta SIP  &middot;  Debito y Total (valores en %)</div>
   </div>
-  <div style="display:flex; gap:12px; align-items:center;">
-    <span class="badge">EN VIVO</span>
-    <span style="font-size:10px; color:#64748B;">Ult. act.: <span id="ultAct"></span></span>
-    <button class="export" onclick="exportarPNG()">Exportar PNG</button>
+  <div style="display:flex; gap:10px; align-items:center;">
+    <span class="badge" id="statusBadge">EN VIVO</span>
+    <span style="font-size:10px; color:#64748B;">Ult. act.: <span id="ultAct">-</span></span>
+    <span style="font-size:10px; color:#64748B;" id="contador">-</span>
+    <button class="btn refresh" onclick="cargarDatos()">&#x21bb; Actualizar</button>
+    <button class="btn" onclick="exportarPNG()">Exportar PNG</button>
   </div>
 </div>
 
@@ -163,9 +122,9 @@ body { font-family: 'Segoe UI', Roboto, Arial, sans-serif; background: #F4F6FA; 
   <div class="control-row">
     <div class="ctl"><label>Rango de fechas</label>
       <div class="ctl-fecha">
-        <input type="date" id="fDesde" value="__F_MIN__">
+        <input type="date" id="fDesde">
         <span>a</span>
-        <input type="date" id="fHasta" value="__F_MAX__">
+        <input type="date" id="fHasta">
       </div>
     </div>
     <div class="ctl"><label>Cajero</label>
@@ -268,19 +227,149 @@ body { font-family: 'Segoe UI', Roboto, Arial, sans-serif; background: #F4F6FA; 
 </div>
 
 <script>
-const DATOS = __DATOS__;
-const CAJEROS = __CAJEROS__;
-const OPERADORES = __OPERADORES__;
-
+const SHEET_URL = "__SHEET_URL__";
+const USE_TIMESTAMP = __USE_TIMESTAMP__;
 const METAS = { debito: 4.00, total: 17.50 };
+const FECHA_MIN = "__FECHA_MIN__";
+const FECHA_MAX = "__FECHA_MAX__";
 
-const selCaj = document.getElementById('fCajero');
-CAJEROS.forEach(c => { const o = document.createElement('option'); o.value = c; o.textContent = c; selCaj.appendChild(o); });
-const selOp = document.getElementById('fOperador');
-OPERADORES.forEach(oper => { const op = document.createElement('option'); op.value = oper; op.textContent = oper; selOp.appendChild(op); });
+let DATOS = [];
+let CAJEROS = [];
+let OPERADORES = [];
 
-document.getElementById('ultAct').textContent = new Date().toLocaleString('es-PE');
+// ============================================================
+// CARGA DE DATOS DESDE GOOGLE SHEET
+// ============================================================
+function parseCSV(text) {
+  const lines = text.split('\\n');
+  if (lines.length < 2) return { headers: [], rows: [] };
+  // Parsear headers considerando comillas
+  const parseLine = (line) => {
+    const vals = [];
+    let cur = '';
+    let inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (c === '"') {
+        if (inQ && line[i+1] === '"') { cur += '"'; i++; }
+        else inQ = !inQ;
+      } else if (c === ',' && !inQ) {
+        vals.push(cur); cur = '';
+      } else cur += c;
+    }
+    vals.push(cur);
+    return vals.map(v => v.trim());
+  };
+  const headers = parseLine(lines[0]);
+  const rows = [];
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i].trim()) continue;
+    const vals = parseLine(lines[i]);
+    const row = {};
+    for (let k = 0; k < headers.length; k++) {
+      row[headers[k]] = (vals[k] || '').trim();
+    }
+    rows.push(row);
+  }
+  return { headers, rows };
+}
 
+function parseFechaDMY(s) {
+  // d/m/YYYY o d-m-YYYY
+  if (!s) return null;
+  const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (!m) return null;
+  const d = parseInt(m[1]);
+  const mo = parseInt(m[2]) - 1;
+  const y = parseInt(m[3]);
+  const dt = new Date(y, mo, d);
+  if (isNaN(dt.getTime())) return null;
+  return dt.toISOString().slice(0, 10);
+}
+
+function procesarDatos(rows) {
+  // El sheet tiene headers con espacios: "Marca temporal","Fecha","Operador ","Nombre Cajero(a)","Participación Débito Sip","Participación Total Sip"
+  const out = [];
+  for (const r of rows) {
+    let fecha = '';
+    if (USE_TIMESTAMP) {
+      const ts = r['Marca temporal'] || '';
+      // formato: d/m/YYYY H:M:S
+      const fechaPart = ts.split(/\\s+/)[0];
+      fecha = parseFechaDMY(fechaPart);
+    } else {
+      fecha = parseFechaDMY(r['Fecha'] || '');
+    }
+    if (!fecha) continue;
+    const operador = r['Operador'] || r['Operador '] || '';
+    const cajero = r['Nombre Cajero(a)'] || r['Nombre Cajero'] || '';
+    const debitoStr = (r['Participación Débito Sip'] || r['Participacion Debito Sip'] || '0').replace(',', '.');
+    const totalStr = (r['Participación Total Sip'] || r['Participacion Total Sip'] || '0').replace(',', '.');
+    const debito = parseFloat(debitoStr) || 0;
+    const total = parseFloat(totalStr) || 0;
+    if (!cajero) continue;
+    out.push({ fecha, operador, cajero, debito, total });
+  }
+  // Calcular dia_semana
+  for (const r of out) {
+    const d = new Date(r.fecha + 'T00:00:00');
+    const days = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+    r.dia_semana = days[d.getDay()];
+  }
+  return out;
+}
+
+function showLoading(show, sub) {
+  document.getElementById('loadingOverlay').classList.toggle('show', show);
+  if (sub) document.getElementById('loadingSub').textContent = sub;
+}
+
+function setStatus(text, cls) {
+  const b = document.getElementById('statusBadge');
+  b.textContent = text;
+  b.className = 'badge' + (cls ? ' ' + cls : '');
+}
+
+async function cargarDatos() {
+  showLoading(true, SHEET_URL);
+  setStatus('Cargando...', 'warn');
+  try {
+    const t0 = Date.now();
+    const resp = await fetch(SHEET_URL, { cache: 'no-store' });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const text = await resp.text();
+    const { rows } = parseCSV(text);
+    DATOS = procesarDatos(rows);
+    if (DATOS.length === 0) throw new Error('No se encontraron registros validos');
+    CAJEROS = [...new Set(DATOS.map(r => r.cajero))].sort();
+    OPERADORES = [...new Set(DATOS.map(r => r.operador).filter(o => o))].sort((a, b) => parseInt(a) - parseInt(b));
+    // Poblar selects
+    const selCaj = document.getElementById('fCajero');
+    selCaj.innerHTML = '<option value="">Todos</option>';
+    CAJEROS.forEach(c => { const o = document.createElement('option'); o.value = c; o.textContent = c; selCaj.appendChild(o); });
+    const selOp = document.getElementById('fOperador');
+    selOp.innerHTML = '<option value="">Todos</option>';
+    OPERADORES.forEach(oper => { const o = document.createElement('option'); o.value = oper; o.textContent = oper; selOp.appendChild(o); });
+    // Setear rango de fechas por defecto
+    document.getElementById('fDesde').value = FECHA_MIN;
+    document.getElementById('fHasta').value = FECHA_MAX;
+    document.getElementById('ultAct').textContent = new Date().toLocaleString('es-PE');
+    document.getElementById('contador').textContent = DATOS.length + ' registros';
+    setStatus('EN VIVO', '');
+    renderAll();
+    console.log('Cargados', DATOS.length, 'registros en', Date.now() - t0, 'ms');
+  } catch (e) {
+    console.error('Error cargando datos:', e);
+    setStatus('ERROR', 'err');
+    document.getElementById('contador').textContent = e.message;
+  } finally {
+    showLoading(false);
+  }
+}
+
+// ============================================================
+// LOGICA DEL DASHBOARD
+// ============================================================
 const state = { topModo: 'mejores' };
 
 function obtenerFiltrados() {
@@ -300,8 +389,7 @@ function obtenerFiltrados() {
 function fmtPct(v) { return v.toFixed(2) + '%'; }
 
 function lunesDe(fechaStr) {
-  const s = String(fechaStr).slice(0, 10);
-  const parts = s.split('-');
+  const parts = String(fechaStr).slice(0, 10).split('-');
   const dt = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
   const day = dt.getDay();
   const diff = (day === 0 ? -6 : 1 - day);
@@ -330,33 +418,18 @@ function getMetricas() {
   const m = document.getElementById('fMetrica').value;
   return m === 'ambos' ? ['debito', 'total'] : [m];
 }
-
-function getTipo() {
-  return document.getElementById('fTipo').value;
-}
-
+function getTipo() { return document.getElementById('fTipo').value; }
 function getValorParaMostrar(valorRaw, met) {
-  // Devuelve el valor a mostrar (en raw o cumplimiento)
   if (getTipo() === 'cumplimiento') return (valorRaw / METAS[met]) * 100;
   return valorRaw;
 }
-
-function getEjeY() {
-  return getTipo() === 'cumplimiento' ? '% Cumplimiento' : '% Promedio';
-}
-
-function getSuffixY() {
-  return getTipo() === 'cumplimiento' ? '%' : '%';
-}
-
-function getMetaReferencia(met) {
-  return getTipo() === 'cumplimiento' ? 100 : METAS[met];
-}
+function getEjeY() { return getTipo() === 'cumplimiento' ? '% Cumplimiento' : '% Promedio'; }
+function getSuffixY() { return '%'; }
+function getMetaReferencia(met) { return getTipo() === 'cumplimiento' ? 100 : METAS[met]; }
 
 function actualizarSelectSemanas() {
   const sel = document.getElementById('fSemana');
   const prev = sel.value;
-  // Usar siempre el dataset completo, sin filtrar por rango de fechas
   const semanas = [...new Set(DATOS.map(r => lunesDe(r.fecha)))].sort();
   sel.innerHTML = '<option value="todas">Todas</option>';
   semanas.forEach((s,i) => {
@@ -369,9 +442,6 @@ function actualizarSelectSemanas() {
   else sel.value = 'todas';
 }
 
-// ============================================================
-// KPIs
-// ============================================================
 function renderKPIs(datos) {
   const totTotal = datos.reduce((s,r) => s + r.total, 0);
   const totDeb = datos.reduce((s,r) => s + r.debito, 0);
@@ -396,9 +466,6 @@ function renderKPIs(datos) {
     </div>`).join('');
 }
 
-// ============================================================
-// EVOLUCION
-// ============================================================
 function renderEvolucion(datos) {
   if (!datos.length) { Plotly.purge('chart_evolucion'); return; }
   const mets = getMetricas();
@@ -406,45 +473,36 @@ function renderEvolucion(datos) {
   const traces = [];
   const colors = { debito: '#2563EB', total: '#10B981' };
   const labels = { debito: 'Debito SIP', total: 'Total SIP' };
-
   mets.forEach(met => {
     const porDia = {};
     datos.forEach(r => { if (!porDia[r.fecha]) porDia[r.fecha] = {sum:0, n:0};
       porDia[r.fecha].sum += r[met]; porDia[r.fecha].n += 1; });
     const dias = Object.keys(porDia).sort();
-    const vals = dias.map(d => getValorParaMostrar(porDia[d].sum / porDia[d].n, met));
+    const vals = dias.map(d => porDia[d].sum / porDia[d].n);
     traces.push({
-      x: dias, y: vals, type: 'scatter', mode: 'lines+markers',
+      x: dias, y: vals.map(v => getValorParaMostrar(v, met)), type: 'scatter', mode: 'lines+markers',
       name: labels[met] + (tipo === 'cumplimiento' ? ' (% meta)' : ' (%)'),
       line: { color: colors[met], width: 2.5 }, marker: { size: 5 },
       fill: 'tozeroy', fillcolor: colors[met] + '1A',
       selectedpoints: [], unselected: { marker: { opacity: 1 } },
     });
   });
-
-  // Lineas de meta
   const primerDia = traces[0] ? traces[0].x[0] : '';
   const ultimoDia = traces[0] ? traces[0].x[traces[0].x.length-1] : '';
   const shapes = [];
   const annotations = [];
   mets.forEach(met => {
     const metaVal = getMetaReferencia(met);
-    shapes.push({
-      type: 'line', x0: primerDia, x1: ultimoDia, y0: metaVal, y1: metaVal,
-      line: { color: colors[met], width: 1.5, dash: 'dash' },
-    });
-    annotations.push({
-      xref: 'paper', yref: 'y', x: 1, y: metaVal, xanchor: 'right', yanchor: 'bottom',
+    shapes.push({ type: 'line', x0: primerDia, x1: ultimoDia, y0: metaVal, y1: metaVal,
+      line: { color: colors[met], width: 1.5, dash: 'dash' } });
+    annotations.push({ xref: 'paper', yref: 'y', x: 1, y: metaVal, xanchor: 'right', yanchor: 'bottom',
       text: 'Meta ' + (tipo === 'cumplimiento' ? '100%' : METAS[met].toFixed(2) + '%'),
       showarrow: false, font: { color: colors[met], size: 10, weight: 600 },
-      bgcolor: 'rgba(255,255,255,.9)',
-    });
+      bgcolor: 'rgba(255,255,255,.9)' });
   });
-
   document.getElementById('evolDesc').textContent =
     (tipo === 'cumplimiento' ? '% de cumplimiento de meta' : '% promedio por dia') +
     (mets.length > 1 ? ' (Debito y Total)' : '');
-
   Plotly.react('chart_evolucion', traces, {
     margin: { l: 55, r: 30, t: 10, b: 40 },
     xaxis: { gridcolor: '#E2E8F0', tickformat: '%d/%m' },
@@ -457,84 +515,6 @@ function renderEvolucion(datos) {
   }, {responsive: true, displaylogo: false, displayModeBar: false, modeBarButtonsToRemove: ['select2d','lasso2d']});
 }
 
-// ============================================================
-// RANKING
-// ============================================================
-function renderTop(datos) {
-  if (!datos.length) { Plotly.purge('chart_top'); return; }
-  const mets = getMetricas();
-  const tipo = getTipo();
-  const colors = { debito: '#2563EB', total: '#10B981' };
-  const labels = { debito: 'Debito', total: 'Total' };
-
-  // Para "Ambos" ordenar por suma (o promedio) de ambas metricas
-  const porCaj = {};
-  datos.forEach(r => { if (!porCaj[r.cajero]) porCaj[r.cajero] = {};
-    ['debito','total'].forEach(m => { porCaj[r.cajero][m] = (porCaj[r.cajero][m] || {sum:0,n:0}); porCaj[r.cajero][m].sum += r[m]; porCaj[r.cajero][m].n += 1; });
-  });
-  const arr = Object.entries(porCaj).map(([k,v]) => {
-    const deb = v.debito.sum / v.debito.n;
-    const tot = v.total.sum / v.total.n;
-    const sortKey = mets.length > 1 ? (deb + tot) / 2 : (mets[0] === 'debito' ? deb : tot);
-    return { nombre: k, debito: deb, total: tot, sortKey, n: v.debito.n };
-  });
-  arr.sort((a,b) => b.sortKey - a.sortKey);
-  const n = parseInt(document.getElementById('ctlTopCant').value);
-  let sel;
-  if (state.topModo === 'mejores') sel = arr.slice(0, n);
-  else if (state.topModo === 'peores') sel = arr.slice(-n).reverse();
-  else {
-    const mejores = arr.slice(0, n);
-    const peores = arr.slice(-n).reverse();
-    sel = [...peores, ...mejores];
-  }
-  const nombres = sel.map(c => c.nombre.split(' ').slice(0,2).join(' '));
-
-  // Construir traces (uno por metrica) - colores por semaforo segun cumplimiento
-  const traces = [];
-  mets.forEach(met => {
-    const rawVals = sel.map(c => c[met]);
-    const vals = sel.map(c => getValorParaMostrar(c[met], met));
-    const barColors = rawVals.map(v => colorSemaforo(clasificarSemaforo(v, METAS[met])));
-    traces.push({
-      type: 'bar', orientation: 'h', y: nombres, x: vals,
-      name: labels[met] + (tipo === 'cumplimiento' ? ' (cum.)' : ''),
-      marker: { color: barColors, line: { color: '#fff', width: 1 } },
-      text: vals.map(v => (tipo === 'cumplimiento' ? v.toFixed(1) + '%' : v.toFixed(2) + '%')),
-      textposition: 'outside',
-      hovertemplate: '<b>%{y}</b><br>' + labels[met] + ': %{x:.2f}' + (tipo === 'cumplimiento' ? '% de meta' : '%') + '<extra></extra>',
-      selectedpoints: [], unselected: { marker: { opacity: 1 } },
-    });
-  });
-
-  document.getElementById('topDesc').textContent =
-    (tipo === 'cumplimiento' ? '% de cumplimiento de meta' : '% promedio por cajero') +
-    (mets.length > 1 ? ' (Debito y Total)' : '');
-
-  // En modo Ambos usar group, sino single
-  const barmode = mets.length > 1 ? 'group' : 'overlay';
-  // Si solo 1 metrica y modo es "Ambos" (peores+mejores) usar overlay con colores por modo
-  // Simplificado: si mets.length == 1, single trace
-  if (mets.length === 1) traces[0].type = 'bar';
-
-  const xTitle = (tipo === 'cumplimiento' ? '% Cumplimiento de meta' : '% Promedio') +
-                 (mets.length > 1 ? ' (por metrica)' : ' (Meta ' + METAS[mets[0]].toFixed(2) + '%)');
-
-  Plotly.react('chart_top', traces, {
-    margin: { l: 120, r: 60, t: 10, b: 40 },
-    plot_bgcolor: '#fff', paper_bgcolor: '#fff',
-    barmode: barmode,
-    xaxis: { title: xTitle, gridcolor: '#E2E8F0', ticksuffix: getSuffixY() },
-    yaxis: { autorange: 'reversed', automargin: true },
-    showlegend: mets.length > 1,
-    legend: { orientation: 'h', y: -0.2 },
-    dragmode: false, clickmode: 'none',
-  }, {responsive: true, displaylogo: false, displayModeBar: false, modeBarButtonsToRemove: ['select2d','lasso2d']});
-}
-
-// ============================================================
-// BARRAS POR DIA-SEMANA
-// ============================================================
 function renderBarras(datos) {
   if (!datos.length) { Plotly.purge('chart_barras'); return; }
   const mets = getMetricas();
@@ -542,13 +522,18 @@ function renderBarras(datos) {
   const filtroSemana = document.getElementById('fSemana').value;
   const colors = { debito: '#2563EB', total: '#10B981' };
   const labels = { debito: 'Debito', total: 'Total' };
-
-  const datosFiltrados = filtroSemana === 'todas' ? datos : datos.filter(r => lunesDe(r.fecha) === filtroSemana);
+  // Para Barras: filtrar por semana seleccionada usando DATOS completo (respeta cajero/operador del filtro global)
+  const caj = document.getElementById('fCajero').value;
+  const op = document.getElementById('fOperador').value;
+  let baseDatos = DATOS.filter(r => {
+    if (caj && r.cajero !== caj) return false;
+    if (op && r.operador !== op) return false;
+    return true;
+  });
+  const datosFiltrados = filtroSemana === 'todas' ? baseDatos : baseDatos.filter(r => lunesDe(r.fecha) === filtroSemana);
   if (!datosFiltrados.length) { Plotly.purge('chart_barras'); return; }
-
   const orden = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
   const ordenEs = ['Lun','Mar','Mie','Jue','Vie','Sab','Dom'];
-
   const traces = [];
   const shapes = [];
   const annotations = [];
@@ -571,27 +556,24 @@ function renderBarras(datos) {
       hovertemplate: '<b>%{x}</b><br>' + labels[met] + ': %{y:.2f}' + (tipo === 'cumplimiento' ? '% meta' : '%') + '<extra></extra>',
       selectedpoints: [], unselected: { marker: { opacity: 1 } },
     });
-    // Linea de meta
     const metaVal = getMetaReferencia(met);
-    shapes.push({
-      type: 'line', x0: -0.5, x1: 6.5, y0: metaVal, y1: metaVal,
-      line: { color: colors[met], width: 2, dash: 'dash' },
-    });
-    annotations.push({
-      xref: 'paper', yref: 'y', x: 1, y: metaVal, xanchor: 'right', yanchor: 'bottom',
+    shapes.push({ type: 'line', x0: -0.5, x1: 6.5, y0: metaVal, y1: metaVal,
+      line: { color: colors[met], width: 2, dash: 'dash' } });
+    annotations.push({ xref: 'paper', yref: 'y', x: 1, y: metaVal, xanchor: 'right', yanchor: 'bottom',
       text: 'Meta ' + (tipo === 'cumplimiento' ? '100%' : METAS[met].toFixed(2) + '%'),
       showarrow: false, font: { color: colors[met], size: 10, weight: 700 },
-      bgcolor: 'rgba(255,255,255,.9)',
-    });
+      bgcolor: 'rgba(255,255,255,.9)' });
   });
-
   document.getElementById('barrasDesc').textContent =
     (tipo === 'cumplimiento' ? '% de cumplimiento de meta' : 'Barras con semaforo') +
     (mets.length > 1 ? ' (Debito y Total)' : '');
-
-  const titulo = (mets.length > 1 ? 'Debito y Total' : (mets[0] === 'debito' ? 'Debito' : 'Total')) + ' SIP' +
-                 (filtroSemana === 'todas' ? ' - Todas las semanas' : ' - ' + fmtFechaCorta(filtroSemana));
-
+  let titulo;
+  if (filtroSemana === 'todas') {
+    titulo = (mets.length > 1 ? 'Debito y Total' : (mets[0] === 'debito' ? 'Debito' : 'Total')) + ' SIP - Promedio general';
+  } else {
+    const idx = [...new Set(DATOS.map(r => lunesDe(r.fecha)))].sort().indexOf(filtroSemana) + 1;
+    titulo = (mets.length > 1 ? 'Debito y Total' : (mets[0] === 'debito' ? 'Debito' : 'Total')) + ' SIP - Sem ' + idx + ' (' + fmtFechaCorta(filtroSemana) + ')';
+  }
   Plotly.react('chart_barras', traces, {
     margin: { l: 55, r: 40, t: 30, b: 40 },
     plot_bgcolor: '#fff', paper_bgcolor: '#fff',
@@ -606,13 +588,67 @@ function renderBarras(datos) {
   }, {responsive: true, displaylogo: false, displayModeBar: false, modeBarButtonsToRemove: ['select2d','lasso2d']});
 }
 
-// ============================================================
-// TABLA
-// ============================================================
+function renderTop(datos) {
+  if (!datos.length) { Plotly.purge('chart_top'); return; }
+  const mets = getMetricas();
+  const tipo = getTipo();
+  const labels = { debito: 'Debito', total: 'Total' };
+  const tmp = {};
+  datos.forEach(r => { if (!tmp[r.cajero]) tmp[r.cajero] = {debito:{sum:0,n:0}, total:{sum:0,n:0}, n:0};
+    tmp[r.cajero].debito.sum += r.debito; tmp[r.cajero].debito.n += 1;
+    tmp[r.cajero].total.sum += r.total; tmp[r.cajero].total.n += 1;
+    tmp[r.cajero].n += 1;
+  });
+  const arr = Object.entries(tmp).map(([k,v]) => {
+    const deb = v.debito.sum / v.debito.n;
+    const tot = v.total.sum / v.total.n;
+    const sortKey = mets.length > 1 ? (deb + tot) / 2 : (mets[0] === 'debito' ? deb : tot);
+    return { nombre: k, debito: deb, total: tot, sortKey, n: v.n };
+  });
+  arr.sort((a,b) => b.sortKey - a.sortKey);
+  const n = parseInt(document.getElementById('ctlTopCant').value);
+  let sel;
+  if (state.topModo === 'mejores') sel = arr.slice(0, n);
+  else if (state.topModo === 'peores') sel = arr.slice(-n).reverse();
+  else { sel = [...arr.slice(-n).reverse(), ...arr.slice(0, n)]; }
+  const nombres = sel.map(c => c.nombre.split(' ').slice(0,2).join(' '));
+  const traces = [];
+  mets.forEach(met => {
+    const rawVals = sel.map(c => c[met]);
+    const vals = sel.map(c => getValorParaMostrar(c[met], met));
+    const barColors = rawVals.map(v => colorSemaforo(clasificarSemaforo(v, METAS[met])));
+    traces.push({
+      type: 'bar', orientation: 'h', y: nombres, x: vals,
+      name: labels[met] + (tipo === 'cumplimiento' ? ' (cum.)' : ''),
+      marker: { color: barColors, line: { color: '#fff', width: 1 } },
+      text: vals.map(v => (tipo === 'cumplimiento' ? v.toFixed(1) + '%' : v.toFixed(2) + '%')),
+      textposition: 'outside',
+      hovertemplate: '<b>%{y}</b><br>' + labels[met] + ': %{x:.2f}' + (tipo === 'cumplimiento' ? '% de meta' : '%') + '<extra></extra>',
+      selectedpoints: [], unselected: { marker: { opacity: 1 } },
+    });
+  });
+  document.getElementById('topDesc').textContent =
+    (tipo === 'cumplimiento' ? '% de cumplimiento de meta' : '% promedio por cajero') +
+    (mets.length > 1 ? ' (Debito y Total)' : '');
+  const barmode = mets.length > 1 ? 'group' : 'overlay';
+  const xTitle = (tipo === 'cumplimiento' ? '% Cumplimiento de meta' : '% Promedio') +
+                 (mets.length > 1 ? ' (por metrica)' : ' (Meta ' + METAS[mets[0]].toFixed(2) + '%)');
+  Plotly.react('chart_top', traces, {
+    margin: { l: 120, r: 60, t: 10, b: 40 },
+    plot_bgcolor: '#fff', paper_bgcolor: '#fff',
+    barmode: barmode,
+    xaxis: { title: xTitle, gridcolor: '#E2E8F0', ticksuffix: getSuffixY() },
+    yaxis: { autorange: 'reversed', automargin: true },
+    showlegend: mets.length > 1,
+    legend: { orientation: 'h', y: -0.2 },
+    dragmode: false, clickmode: 'none',
+  }, {responsive: true, displaylogo: false, displayModeBar: false, modeBarButtonsToRemove: ['select2d','lasso2d']});
+}
+
 function renderTabla(datos) {
   const info = document.getElementById('tablaInfo');
   info.textContent = datos.length + ' registros en el periodo filtrado (mostrando max. 300)';
-  const fmtFecha = f => String(f).slice(0, 10).split('-').reverse().join('/');
+  const fmtFecha = f => { const p = String(f).slice(0,10).split('-'); return p[2]+'/'+p[1]+'/'+p[0]; };
   const html = '<table><thead><tr><th>Fecha</th><th>Operador</th><th>Cajero</th><th>Debito %</th><th>Total %</th></tr></thead><tbody>' +
     datos.slice(0, 300).map(r =>
       '<tr><td>' + fmtFecha(r.fecha) + '</td><td>' + r.operador + '</td><td>' + r.cajero + '</td><td>' + r.debito.toFixed(2) + '%</td><td>' + r.total.toFixed(2) + '%</td></tr>'
@@ -621,25 +657,29 @@ function renderTabla(datos) {
 }
 
 function renderAll() {
+  if (DATOS.length === 0) {
+    document.getElementById('kpis').innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:20px;color:#64748B;">Cargando datos del Google Sheet...</div>';
+    return;
+  }
   const datos = obtenerFiltrados();
   actualizarSelectSemanas();
   renderKPIs(datos);
   renderEvolucion(datos);
-  renderTop(datos);
   renderBarras(datos);
+  renderTop(datos);
   renderTabla(datos);
 }
 
+// ============================================================
+// EVENTOS
+// ============================================================
 ['fDesde','fHasta','fCajero','fOperador','fMetrica','fTipo','ctlTopCant'].forEach(id => {
   document.getElementById(id).addEventListener('change', renderAll);
 });
 
-// Cuando se selecciona una semana especifica, actualizar el rango de fechas
-// y deseleccionar los botones de periodo rapido
 document.getElementById('fSemana').addEventListener('change', e => {
   const val = e.target.value;
   if (val !== 'todas') {
-    // val es el lunes de la semana seleccionada
     const mondayDate = new Date(val + 'T00:00:00');
     const sundayDate = new Date(mondayDate);
     sundayDate.setDate(mondayDate.getDate() + 6);
@@ -664,8 +704,7 @@ document.querySelectorAll('.quick-btn').forEach(btn => {
     else if (p === 'ayer') { const a = offset(hoy, -1); document.getElementById('fDesde').value = fmt(a); document.getElementById('fHasta').value = fmt(a); }
     else if (p === 'semana') { document.getElementById('fDesde').value = fmt(lunes(hoy)); document.getElementById('fHasta').value = fmt(offset(lunes(hoy), 6)); }
     else if (p === 'mes') { const m = new Date(hoy.getFullYear(), hoy.getMonth(), 1); document.getElementById('fDesde').value = fmt(m); document.getElementById('fHasta').value = fmt(hoy); }
-    else if (p === 'todos') { document.getElementById('fDesde').value = '__F_MIN__'; document.getElementById('fHasta').value = '__F_MAX__'; }
-    // Al usar periodo rapido, poner semana en "Todas"
+    else if (p === 'todos') { document.getElementById('fDesde').value = FECHA_MIN; document.getElementById('fHasta').value = FECHA_MAX; }
     document.getElementById('fSemana').value = 'todas';
     renderAll();
   });
@@ -680,10 +719,9 @@ document.querySelectorAll('#ctlTopModo .ctl-btn').forEach(btn => {
   });
 });
 
-// Boton limpiar filtros
 document.getElementById('btnLimpiar').addEventListener('click', () => {
-  document.getElementById('fDesde').value = '__F_MIN__';
-  document.getElementById('fHasta').value = '__F_MAX__';
+  document.getElementById('fDesde').value = FECHA_MIN;
+  document.getElementById('fHasta').value = FECHA_MAX;
   document.getElementById('fCajero').value = '';
   document.getElementById('fOperador').value = '';
   document.getElementById('fMetrica').value = 'debito';
@@ -701,23 +739,25 @@ function exportarPNG() {
   alert('Use Ctrl+P para guardar como PDF, o el icono de camara de Plotly en cada grafico para PNG individual.');
 }
 
-renderAll();
+// Al cargar la pagina, pedir datos al Google Sheet
+cargarDatos();
 window.addEventListener('resize', () => {
   Plotly.Plots.resize('chart_evolucion');
-  Plotly.Plots.resize('chart_top');
   Plotly.Plots.resize('chart_barras');
+  Plotly.Plots.resize('chart_top');
 });
 </script>
 </body>
 </html>
 """
 
-html = html.replace("__DATOS__", datos_json)
-html = html.replace("__CAJEROS__", json.dumps(cajeros_unicos))
-html = html.replace("__OPERADORES__", json.dumps(operadores_unicos))
-html = html.replace("__F_MIN__", fecha_min)
-html = html.replace("__F_MAX__", fecha_max)
+html = html.replace("__SHEET_URL__", SHEET_URL)
+html = html.replace("__USE_TIMESTAMP__", "true" if USE_TIMESTAMP else "false")
+html = html.replace("__FECHA_MIN__", "2026-06-01")
+html = html.replace("__FECHA_MAX__", "2026-07-10")
 
 with open("dashboard_sip.html", "w", encoding="utf-8") as f:
     f.write(html)
 print(f"Dashboard HTML guardado: dashboard_sip.html ({len(html)/1024:.1f} KB)")
+print(f"Sheet URL: {SHEET_URL}")
+print(f"USE_TIMESTAMP: {USE_TIMESTAMP}")
