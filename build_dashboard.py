@@ -356,8 +356,8 @@ function getMetaReferencia(met) {
 function actualizarSelectSemanas() {
   const sel = document.getElementById('fSemana');
   const prev = sel.value;
-  const datos = obtenerFiltrados();
-  const semanas = [...new Set(datos.map(r => lunesDe(r.fecha)))].sort();
+  // Usar siempre el dataset completo, sin filtrar por rango de fechas
+  const semanas = [...new Set(DATOS.map(r => lunesDe(r.fecha)))].sort();
   sel.innerHTML = '<option value="todas">Todas</option>';
   semanas.forEach((s,i) => {
     const o = document.createElement('option');
